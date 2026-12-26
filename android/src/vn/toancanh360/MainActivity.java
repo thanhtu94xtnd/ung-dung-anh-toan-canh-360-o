@@ -30,7 +30,7 @@ public class MainActivity extends Activity {
     s.setMediaPlaybackRequiresUserGesture(false);
     s.setAllowFileAccess(false);
     s.setTextZoom(100);
-    web.addJavascriptInterface(new Host(), "AndroidHost");
+    web.addJavascriptInterface(new Host(), "NativeHost");
     web.setWebViewClient(new WebViewClient() {
       @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
         Uri u = r.getUrl();

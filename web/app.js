@@ -145,7 +145,7 @@ function paint(s, hold, roll, steep) {
 async function shoot(t, R) {
   const s = ses; s.busy = true;
   try {
-    const c = s.cv ||= document.createElement('canvas'); c.width = s.src.w; c.height = s.src.h; c.getContext('2d').drawImage(s.src.el, 0, 0); s.flash = 1; navigator.vibrate?.(30);
+    const c = s.cv ||= document.createElement('canvas'); c.width = s.src.w; c.height = s.src.h; c.getContext('2d').drawImage(s.src.el, 0, 0); s.flash = 1; navigator.vibrate?.(30); if (window.NativeHost?.ios) NativeHost.tap();
     if (s.anchor == null) { s.anchor = M.yawOf(R); place(s.anchor); }
     const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .93)); if (ses !== s) return;
     const q = makeShot(c, blob, R); q.target = t; q.tex = finder.tex(q.small); s.shots.push(q); s.left.delete(t); count(); if (!s.left.size && s.src instanceof Sim) setTimeout(() => ses === s && finish(), 700);
@@ -185,7 +185,7 @@ let pv, vw = null;
 async function openView(it) {
   pv ||= new PanoView($('pano')); const max = Math.min(pv.max, 8192), img = await createImageBitmap(it.blob, it.w > max ? { resizeWidth: max, resizeHeight: max / 2 } : {});
   pv.source(img); img.close(); vw = { it, yaw: 0, pitch: 0, fov: 85, st: 0, planet: false, gyro: false, vy: .12, idle: true, last: performance.now() };
-  for (const b of ['vg', 'vp']) $(b).setAttribute('aria-pressed', false); ask(false); $('vinfo').textContent = `${it.w} × ${it.h}`; $('vd').hidden = inClaude && !downloads && !window.AndroidHost; use('downloads').then(d => { if (d) $('vd').hidden = false; }); show('view'); requestAnimationFrame(look);
+  for (const b of ['vg', 'vp']) $(b).setAttribute('aria-pressed', false); ask(false); $('vinfo').textContent = `${it.w} × ${it.h}`; $('vd').hidden = inClaude && !downloads && !window.NativeHost; use('downloads').then(d => { if (d) $('vd').hidden = false; }); show('view'); requestAnimationFrame(look);
 }
 const still = matchMedia('(prefers-reduced-motion:reduce)');
 function look(now) {
@@ -211,7 +211,7 @@ $('vr').onclick = async () => { if (!$('vr').classList.contains('ask')) return a
 $('vd').onclick = async () => {
   const { blob, date } = vw.it, d = new Date(date), z = n => String(n).padStart(2, '0'), name = `toan-canh-360-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.jpg`; $('vd').disabled = true;
   try {
-    if (window.AndroidHost) { const b = new Uint8Array(await blob.arrayBuffer()), N = 3 * 262144; AndroidHost.begin(name); for (let i = 0; i < b.length; i += N) { let s = ''; for (let j = i; j < Math.min(i + N, b.length); j += 8192) s += String.fromCharCode(...b.subarray(j, Math.min(j + 8192, i + N))); AndroidHost.chunk(btoa(s)); } toast(AndroidHost.end() ? 'Đã lưu vào Thư viện ảnh, thư mục Pictures/ToanCanh360.' : 'Không lưu được. Kiểm tra bộ nhớ máy.'); }
+    if (window.NativeHost) { const b = new Uint8Array(await blob.arrayBuffer()), N = 3 * 262144; await NativeHost.begin(name); for (let i = 0; i < b.length; i += N) { let s = ''; for (let j = i; j < Math.min(i + N, b.length); j += 8192) s += String.fromCharCode(...b.subarray(j, Math.min(j + 8192, i + N))); await NativeHost.chunk(btoa(s)); } toast(await NativeHost.end() ? (NativeHost.ios ? 'Đã lưu vào ứng dụng Ảnh.' : 'Đã lưu vào Thư viện ảnh, thư mục Pictures/ToanCanh360.') : NativeHost.ios ? 'Không lưu được. Hãy cho phép thêm ảnh trong Cài đặt của iPhone rồi thử lại.' : 'Không lưu được. Kiểm tra bộ nhớ máy.'); }
     else if (downloads) { await downloads.save({ filename: name, data: blob }); toast('Đã lưu ảnh.'); }
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
   } catch (e) { if (e?.code !== 'declined') toast('Ở đây không lưu được ảnh. Hãy mở trang bằng Chrome hoặc Safari.'); }
@@ -225,7 +225,7 @@ $('start').onclick = async () => {
   try {
     if (perms) { const st = await Promise.all(['camera', 'motion'].map(k => Promise.resolve(perms.state?.(k)).catch(() => null))); if (st.includes('unavailable')) throw new Error('app'); if (st.some(x => x !== 'granted')) { note('Hãy cho phép camera và chuyển động. Trang sẽ tải lại, sau đó bấm Bắt đầu chụp lần nữa.'); await perms.request(['camera', 'motion']); note(''); } }
     await sensor.start(); src = new Live(); if (!navigator.mediaDevices?.getUserMedia) throw new Error('camera');
-    if (/Android/.test(navigator.userAgent) && !window.AndroidHost) try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation.lock('portrait'); } catch {}
+    if (/Android/.test(navigator.userAgent) && !window.NativeHost) try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation.lock('portrait'); } catch {}
     await begin(src);
   } catch (e) {
     console.warn(e); src?.close(); sensor.stop(); try { if (document.fullscreenElement) document.exitFullscreen(); } catch {}
