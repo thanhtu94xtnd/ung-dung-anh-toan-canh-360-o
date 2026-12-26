@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8">
+<title>Toàn cảnh 360</title>
+<meta name="claude:search" content="Ứng dụng điện thoại chụp ảnh toàn cảnh 360 độ, gồm cả trần và sàn (photo sphere, Street View camera). Người dùng xoay máy theo các chấm dẫn hướng, trang tự chụp, tự ghép thành một ảnh cầu 2:1 rồi cho xem, kéo xoay và tải về. Giao diện màu xanh vịnh biển với hình hành tinh nhỏ có núi đá vôi và thuyền buồm.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#07595f">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;700;800&display=swap">
+<link rel="stylesheet" href="app.css"></head><body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></symbol>
+<symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 6L4 11l5 5M4 11h10a5.5 5.5 0 010 11h-3"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12M6.500 10L12 15.500 17.500 10M4 20.500h16"/></symbol>
+<symbol id="i-gyro" viewBox="0 0 24 24"><rect x="8" y="5" width="8" height="14" rx="2"/><path d="M4.500 8a9 9 0 000 8M19.500 8a9 9 0 010 8"/></symbol>
+<symbol id="i-planet" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M6.500 14.500C3 17 1.500 19 2.200 20c1 1.300 6.300-1 11.400-5S22.700 6 21.800 4.500C21 3.500 18.500 4.300 15.500 6"/></symbol>
+<symbol id="i-bin" viewBox="0 0 24 24"><path d="M4 6.500h16M9 6V3.500h6V6M6.500 6.500l1 14h9l1-14"/></symbol>
+</defs></svg>
+
+<main id="home">
+  <section class="hero">
+    <canvas id="planet" aria-label="Hành tinh nhỏ: vịnh đá vôi nhìn từ boong thuyền"></canvas>
+    <div class="lead">
+      <h1>Toàn cảnh 360</h1>
+      <p>Chụp trọn không gian quanh bạn, từ trần xuống sàn, ghép thành một ảnh cầu.</p>
+      <div class="go"><button id="start" class="main">Bắt đầu chụp</button><button id="demo">Xem chụp thử</button></div>
+      <p id="note" role="status" hidden></p>
+    </div>
+    <claude-share class="share"></claude-share>
+  </section>
+  <section class="band shelf"><h2>Ảnh của bạn</h2><div id="list"></div><p id="none">Ảnh ghép xong sẽ nằm ở đây, lưu ngay trong máy này.</p></section>
+  <section class="band how"><h2>Chụp sao cho khớp</h2>
+    <ol><li><b>Đứng yên, xoay quanh máy.</b> Giữ điện thoại tại một điểm rồi bước vòng quanh nó. Đừng vươn tay quét như chụp selfie.</li>
+    <li><b>Đưa vòng tròn vào chấm.</b> Giữ yên nửa giây, máy tự chụp. Đi hết một vòng ngang rồi mới ngước lên, cúi xuống.</li>
+    <li><b>Cách đồ vật ít nhất 1,5 mét.</b> Vật quá gần và người đang đi lại dễ bị lệch ở chỗ nối.</li></ol></section>
+  <section class="band set"><h2>Cài đặt</h2>
+    <label for="size">Độ nét ảnh ghép<select id="size"><option value="4096">4096 × 2048 (nhanh)</option><option value="8192">8192 × 4096 (nét, máy khoẻ)</option></select></label>
+    <label for="lens">Ống kính<select id="lens"><option value="">Camera sau mặc định</option></select></label>
+    <label for="fov">Góc nhìn cạnh dài <output id="fovo" for="fov"></output><input id="fov" type="range" min="50" max="120" step="0.5"></label>
+    <p>Góc nhìn được tự chỉnh sau mỗi lần ghép. Chỉ cần kéo tay khi dùng ống kính góc siêu rộng (khoảng 105°).</p></section>
+</main>
+
+<div id="cap" class="screen" hidden>
+  <canvas id="gl"></canvas><canvas id="ov"></canvas>
+  <div class="top"><button id="quit" class="ic" aria-label="Thoát"><svg><use href="#i-x"/></svg></button><div class="bar"><i id="prog"></i></div><output id="count"></output></div>
+  <p id="tip" role="status"></p>
+  <div class="bot"><button id="undo" class="ic" aria-label="Bỏ ảnh vừa chụp"><svg><use href="#i-undo"/></svg></button><button id="done" class="main">Ghép ảnh</button><button id="ae" class="ic" aria-label="Khoá sáng" aria-pressed="false"><svg><use href="#i-lock"/></svg></button></div>
+</div>
+<div id="work" class="screen" hidden><div><h2 id="wtext">Đang ghép</h2><div class="bar"><i id="wprog"></i></div><p>Giữ màn hình mở cho tới khi xong.</p></div></div>
+<div id="view" class="screen" hidden>
+  <canvas id="pano" tabindex="0" aria-label="Ảnh 360, kéo để nhìn quanh"></canvas>
+  <div class="top"><button id="vx" class="ic" aria-label="Đóng"><svg><use href="#i-x"/></svg></button><output id="vinfo"></output></div>
+  <div class="bot"><button id="vg" class="ic" aria-label="Xoay theo máy" aria-pressed="false"><svg><use href="#i-gyro"/></svg></button><button id="vp" class="ic" aria-label="Hành tinh nhỏ" aria-pressed="false"><svg><use href="#i-planet"/></svg></button><button id="vd" class="main"><svg><use href="#i-down"/></svg>Lưu ảnh</button><button id="vr" class="ic" aria-label="Xoá ảnh"><svg><use href="#i-bin"/></svg><span></span></button></div>
+</div>
+<div id="toast" role="alert" hidden></div>
+<video id="vid" playsinline muted autoplay></video>
+<script type="module" src="app.js"></script>
+</body></html>

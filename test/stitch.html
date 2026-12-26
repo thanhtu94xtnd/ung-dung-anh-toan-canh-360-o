@@ -1,0 +1,27 @@
+<!doctype html><meta charset=utf-8><canvas id=c></canvas><script type=module>
+import * as M from '../web/math.js'; import * as S from '../web/stitch.js'; import {bakeScene,PanoView} from '../web/scene.js';
+window.run=async(o)=>{
+  const t0=performance.now(), env=bakeScene(o.env||4096), tb=performance.now()-t0; window.env=env;
+  const cam=document.createElement('canvas'); cam.width=o.w;cam.height=o.h; const pv=new PanoView(cam); pv.source(env);
+  const L=Math.max(o.w,o.h), f0=M.fovToF(o.assumed), fT=M.fovToF(o.real), P=M.planTargets(f0,o.w/L/2,o.h/L/2);
+  let s=7; const r=()=>((s=s*16807%2147483647)/2147483647-.5)*2; const shots=[],truth=[]; let drift=0;
+  for(const [k,t] of P.targets.entries()){ if(o.only&&k>=o.only)break;
+    const Rt=M.mul(M.lookAt(t.yaw+r()*.03,t.pitch+r()*.03),M.exp([0,0,r()*.08])); pv.render(Rt,fT,{gain:1+r()*o.expo});
+    drift+=o.drift*M.D; const Rs=M.mul(M.exp([r()*o.noise*M.D,r()*o.noise*M.D,drift+r()*o.noise*M.D]),Rt);
+    const c=document.createElement('canvas');c.width=o.w;c.height=o.h;c.getContext('2d').drawImage(cam,0,0);
+    const blob=await new Promise(q=>c.toBlob(q,'image/jpeg',.93)); shots.push(S.makeShot(c,blob,Rs)); truth.push(Rt);
+  }
+  pv.free(); const t1=performance.now(), a=await S.align(shots,f0), t2=performance.now();
+  // sai lệch còn lại sau khi bỏ phép quay chung
+  let E=[0,0,0]; for(let it=0;it<20;it++){E=[0,0,0];const Q=shots.map((s,i)=>M.mul(s.R,M.T(truth[i])));let G=Array(9).fill(0);Q.forEach(q=>q.forEach((v,i)=>G[i]+=v));window.G=M.ortho(G);}
+  const err=shots.map((s,i)=>M.angleBetween(M.mul(M.T(G),s.R),truth[i])/M.D), raw=shots.map((s,i)=>M.angleBetween(s.R0,truth[i])/M.D);
+  const out=await S.render(shots.map(s=>({...s,R:M.mul(M.T(G),s.R)})),a.f,0,o.width), t3=performance.now();
+  // so với ảnh gốc
+  const W=1024,g=x=>{const c=document.createElement('canvas');c.width=W;c.height=W/2;const q=c.getContext('2d');q.imageSmoothingQuality='high';q.drawImage(x,0,0,W,W/2);return q.getImageData(0,0,W,W/2).data};
+  const A=g(env),B=g(out.canvas);let e=0;for(let i=0;i<A.length;i+=4)for(let k=0;k<3;k++)e+=(A[i+k]-B[i+k])**2;
+  const b=await new Promise(q=>out.canvas.toBlob(q,'image/jpeg',.9)),tag=await S.tagJpeg(b,out.canvas.width,out.canvas.height); window.jpg=tag;
+  return {shots:shots.length,bake:tb|0,align:t2-t1|0,render:t3-t2|0,fov:M.fToFov(a.f).toFixed(2)+' (thật '+o.real+', giả định '+o.assumed+')',links:a.links+'/'+a.pairs,rms:a.rms,worst:err.map((e,i)=>[e.toFixed(2),i,(P.targets[i].pitch/M.D)|0,(P.targets[i].yaw/M.D)|0,a.deg?.[i]]).sort((x,y)=>y[0]-x[0]).slice(0,3),errMax:Math.max(...err),errMean:err.reduce((x,y)=>x+y)/err.length,rawMax:Math.max(...raw),cov:out.coverage,psnr:10*Math.log10(65025/(e/(A.length*.75))),size:[out.canvas.width,tag.size]};
+};
+window.dump=async(what)=>{const b=what==='env'?await new Promise(q=>env.toBlob(q,'image/jpeg',.9)):jpg;const u=new Uint8Array(await b.arrayBuffer());let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode(...u.subarray(i,i+8192));return btoa(s)};
+window.ok=1;
+</script>
