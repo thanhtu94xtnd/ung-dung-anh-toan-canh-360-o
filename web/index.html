@@ -24,6 +24,7 @@
       <p>Chụp trọn không gian quanh bạn, từ trần xuống sàn, ghép thành một ảnh cầu.</p>
       <div class="go"><button id="start" class="main">Bắt đầu chụp</button><button id="demo">Xem chụp thử</button></div>
       <p id="note" role="status" hidden></p>
+      <button id="again" class="main" hidden>Ghép lại</button>
     </div>
     <claude-share class="share"></claude-share>
   </section>
@@ -51,6 +52,9 @@
   <div class="top"><button id="vx" class="ic" aria-label="Đóng"><svg><use href="#i-x"/></svg></button><output id="vinfo"></output></div>
   <div class="bot"><button id="vg" class="ic" aria-label="Xoay theo máy" aria-pressed="false"><svg><use href="#i-gyro"/></svg></button><button id="vp" class="ic" aria-label="Hành tinh nhỏ" aria-pressed="false"><svg><use href="#i-planet"/></svg></button><button id="vd" class="main"><svg><use href="#i-down"/></svg>Lưu ảnh</button><button id="vr" class="ic" aria-label="Xoá ảnh"><svg><use href="#i-bin"/></svg><span></span></button></div>
 </div>
+<div id="keep" role="dialog" aria-modal="true" aria-labelledby="kt" hidden><div>
+  <h2 id="kt">Nhấn giữ ảnh để lưu</h2><p>Chọn <b>Lưu vào Ảnh</b> trên iPhone, hoặc <b>Tải hình ảnh xuống</b> trên Android.</p>
+  <img id="kimg" alt="Ảnh 360 đã ghép"><p id="kwhy"></p><button id="kx">Đóng</button></div></div>
 <div id="toast" role="alert" hidden></div>
 <video id="vid" playsinline muted autoplay></video>
 <script type="module" src="app.js"></script>

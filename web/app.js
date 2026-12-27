@@ -8,7 +8,8 @@ let toastT; const toast = (t, ms = 4500) => { $('toast').textContent = t; $('toa
 const note = t => { $('note').textContent = t; $('note').hidden = !t; };
 const mem = { get(k, d) { try { return localStorage.getItem('p360:' + k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('p360:' + k, v); } catch {} } };
 const inClaude = !!window.claude?.use, use = n => inClaude ? window.claude.use(n).catch(() => null) : Promise.resolve(null);
-let perms = null, downloads = null; use('permissions').then(p => perms = p); use('downloads').then(d => downloads = d);
+let perms = null, downloads = null; use('permissions').then(p => perms = p); const dlReady = use('downloads').then(d => downloads = d);
+const framed = (() => { try { return window.self !== window.top; } catch { return true; } })(); // trong khung bị giới hạn, <a download> bị chặn mà không báo
 
 // ---------- Cảm biến hướng ----------
 const sensor = {
@@ -102,7 +103,7 @@ async function begin(src) {
   await src.open(); if (!src.w) throw new Error('video'); finder ||= new Finder($('gl'));
   const L = Math.max(src.w, src.h), f = M.fovToF(src instanceof Sim ? 65 : +$('fov').value), P = M.planTargets(f, src.w / L / 2, src.h / L / 2);
   ses = { src, f, T: P.targets, left: new Set(P.targets), shots: [], anchor: null, hold: 0, busy: false, Rv: null, cur: null, last: performance.now(), flash: 0 };
-  $('ae').hidden = !src.canLock; $('ae').setAttribute('aria-pressed', false); show('cap'); count(); try { wake = await navigator.wakeLock?.request('screen'); } catch {} requestAnimationFrame(loop);
+  $('ae').hidden = !src.canLock; $('ae').setAttribute('aria-pressed', false); failed = null; $('again').hidden = true; show('cap'); count(); try { wake = await navigator.wakeLock?.request('screen'); } catch {} requestAnimationFrame(loop);
 }
 function endSession() { if (!ses) return; const s = ses; ses = null; s.src.close(); for (const q of s.shots) finder.gl.deleteTexture(q.tex); wake?.release?.(); wake = null; try { screen.orientation?.unlock?.(); if (document.fullscreenElement) document.exitFullscreen(); } catch {} }
 function count() { const n = ses.shots.length, t = ses.T.length; $('count').textContent = `${n}/${t}`; $('prog').style.width = 100 * n / t + '%'; $('undo').disabled = !n; $('done').disabled = n < 2; $('done').textContent = ses.left.size && n >= 2 ? 'Ghép luôn' : 'Ghép ảnh'; }
@@ -151,33 +152,48 @@ async function shoot(t, R) {
     const q = makeShot(c, blob, R); q.target = t; q.tex = finder.tex(q.small); s.shots.push(q); s.left.delete(t); count(); if (!s.left.size && s.src instanceof Sim) setTimeout(() => ses === s && finish(), 700);
   } finally { s.busy = false; }
 }
-async function finish() {
-  const s = ses; if (!s || s.shots.length < 2) return; const shots = s.shots, sim = s.src instanceof Sim; ses = null; s.src.close(); show('work');
+let failed = null; // lượt ghép hỏng: giữ lại ảnh đã chụp để ghép lại
+function finish() { const s = ses; if (!s || s.shots.length < 2) return; ses = null; s.src.close(); for (const q of s.shots) finder.gl.deleteTexture(q.tex); return stitch({ shots: s.shots, f: s.f, sim: s.src instanceof Sim, size: s.src instanceof Sim ? 4096 : +$('size').value }); }
+const jpeg = (c, q) => new Promise(r => { try { c.toBlob(r, 'image/jpeg', q); } catch { r(null); } });
+const shrink = (c, w) => { const o = document.createElement('canvas'); o.width = w; o.height = w / 2; const g = o.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, w, w / 2); return o; };
+async function stitch(job) {
+  const { shots, sim } = job; failed = null; $('again').hidden = true; note(''); show('work');
   const step = (t, p) => { $('wtext').textContent = t; $('wprog').style.width = 100 * p + '%'; }; step('Đang so khớp các ảnh', 0); await sleep(60);
+  let stage = 'so khớp';
   try {
-    const a = await align(shots, s.f, p => step('Đang so khớp các ảnh', p * .5)), yaw = M.yawOf(shots[0].R); let out; const W = sim ? 4096 : +$('size').value;
-    for (const w of [W, 4096, 2048]) { if (w > W) continue; try { out = await render(shots, a.f, yaw, w, p => step('Đang trộn thành ảnh cầu', .5 + p * .46)); break; } catch (e) { console.warn(e); if (e.message === 'webgl2' || e.message === 'float' || w === 2048) throw e; } }
+    const a = await align(shots, job.f, p => step('Đang so khớp các ảnh', p * .5)), yaw = M.yawOf(shots[0].R); let out; stage = 'trộn ảnh';
+    for (const w of [8192, 4096, 2048]) { if (w > job.size) continue; try { out = await render(shots, a.f, yaw, w, p => step('Đang trộn thành ảnh cầu', .5 + p * .46)); break; } catch (e) { console.warn(e); if (e.message === 'webgl2' || e.message === 'float' || w === 2048) throw e; } }
     if (!sim && a.links >= shots.length) { $('fov').value = M.fToFov(a.f); fovText(); mem.set('fov:' + $('lens').value, $('fov').value); }
-    step('Đang lưu', .98); const c = out.canvas, w = c.width, h = c.height, raw = await new Promise(r => c.toBlob(r, 'image/jpeg', .92)); if (!raw) throw new Error('memory');
-    const tc = document.createElement('canvas'); tc.width = 480; tc.height = 240; const tg = tc.getContext('2d'); tg.imageSmoothingQuality = 'high'; tg.drawImage(c, 0, 0, 480, 240); c.width = c.height = 0;
-    const it = { date: Date.now(), blob: await tagJpeg(raw, w, h), thumb: await new Promise(r => tc.toBlob(r, 'image/jpeg', .85)), w, h, cov: out.coverage, sim };
-    try { it.id = await store.put(it); } catch { toast('Bộ nhớ trình duyệt không lưu được ảnh. Hãy bấm Lưu ảnh ngay.'); }
-    if (a.links < shots.length * .6) toast('Một số ảnh ít chi tiết nên được ghép theo cảm biến, chỗ nối có thể lệch.'); else if (out.coverage < .985) toast(`Đã phủ ${Math.floor(out.coverage * 100)}%. Phần chưa chụp được loang màu xung quanh.`);
-    window.__last = { ...a, coverage: out.coverage }; list(); await openView(it);
-  } catch (e) { console.error(e); show('home'); note(e.message === 'webgl2' || e.message === 'float' ? 'Trình duyệt này không hỗ trợ ghép ảnh bằng GPU (WebGL2). Hãy thử Chrome hoặc Safari bản mới.' : 'Ghép không thành công vì máy hết bộ nhớ. Đóng bớt ứng dụng, chọn 4096 × 2048 rồi chụp lại.'); }
-  finally { for (const q of shots) finder.gl.deleteTexture(q.tex); wake?.release?.(); wake = null; try { if (document.fullscreenElement) await document.exitFullscreen(); } catch {} }
+    step('Đang lưu', .98); stage = 'mã hoá JPEG'; let c = out.canvas; const small = shrink(c, 480); let raw = await jpeg(c, .92);
+    for (const w of [4096, 3072, 2048]) { if (raw?.size) break; if (w >= c.width) continue; const o = shrink(c, w); c.width = c.height = 0; c = o; raw = await jpeg(c, .9); } // máy không mã hoá nổi cỡ lớn thì thu nhỏ dần
+    if (!raw?.size) throw new Error('toBlob'); const w = c.width, h = c.height; c.width = c.height = 0;
+    const it = { date: Date.now(), blob: await tagJpeg(raw, w, h).catch(() => raw), thumb: await jpeg(small, .85) || raw, w, h, cov: out.coverage, sim }, msg = [];
+    try { it.id = await store.put(it); } catch (e) { console.warn(e); it.id = 'tam-' + it.date; temp.unshift(it); msg.push('Máy không cho cất ảnh trong trang này. Hãy bấm Lưu ảnh ngay, đóng trang là mất.'); }
+    if (a.links < shots.length * .6) msg.push('Một số ảnh ít chi tiết nên được ghép theo cảm biến, chỗ nối có thể lệch.'); else if (out.coverage < .985) msg.push(`Đã phủ ${Math.floor(out.coverage * 100)}%. Phần chưa chụp được loang màu xung quanh.`);
+    window.__last = { ...a, coverage: out.coverage }; list(); stage = 'mở ảnh'; if (msg.length) toast(msg.join(' '), 4000 + 3000 * msg.length);
+    try { await openView(it); } catch (e) { console.warn(e); vw = null; await keep(it, ''); } // không xem 360 được thì vẫn lấy được ảnh
+  } catch (e) {
+    console.error(e); show('home'); if (e.message === 'webgl2' || e.message === 'float') note('Trình duyệt này không hỗ trợ ghép ảnh bằng GPU (WebGL2). Hãy thử Chrome hoặc Safari bản mới.');
+    else { failed = { ...job, size: job.size > 4096 ? 4096 : 2048 }; $('again').hidden = false; note(`Chưa ghép được, nhưng ${shots.length} ảnh vừa chụp vẫn còn. Đóng bớt ứng dụng rồi bấm Ghép lại, đừng tải lại trang. (Lỗi ở bước ${stage}: ${String(e.message || e).slice(0, 80)})`); }
+  } finally { wake?.release?.(); wake = null; try { if (document.fullscreenElement) await document.exitFullscreen(); } catch {} }
 }
 
 // ---------- Kho ảnh trong máy ----------
+// Cất dạng ArrayBuffer: Safari có lúc trả về Blob hỏng khi đọc lại từ IndexedDB. Bản ghi cũ dạng Blob vẫn đọc được.
+const temp = []; // ảnh chưa cất được, chỉ sống tới khi đóng trang
 const store = {
-  db() { return this.p ||= new Promise((ok, no) => { const r = indexedDB.open('pano360', 1); r.onupgradeneeded = () => r.result.createObjectStore('p', { keyPath: 'id', autoIncrement: true }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); },
-  async run(m, f) { const d = await this.db(); return new Promise((ok, no) => { const t = d.transaction('p', m), r = f(t.objectStore('p')); t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => no(t.error); }); },
-  put(x) { return this.run('readwrite', s => s.add(x)); }, all() { return this.run('readonly', s => s.getAll()); }, del(id) { return this.run('readwrite', s => s.delete(id)); },
+  db() { return this.p ||= new Promise((ok, no) => { const r = indexedDB.open('pano360', 1); r.onupgradeneeded = () => r.result.createObjectStore('p', { keyPath: 'id', autoIncrement: true }); r.onsuccess = () => { r.result.onclose = () => this.p = null; ok(r.result); }; r.onerror = r.onblocked = () => no(r.error); }).catch(e => { this.p = null; throw e; }); },
+  async run(m, f) { const d = await this.db(); return new Promise((ok, no) => { const t = d.transaction('p', m), r = f(t.objectStore('p')); t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => no(t.error || r.error); }); },
+  async put({ blob, thumb, ...x }) { const buf = await blob.arrayBuffer(), tbuf = await thumb.arrayBuffer(); return this.run('readwrite', s => s.add({ ...x, buf, tbuf })); },
+  async get(id) { const p = await this.run('readonly', s => s.get(id)); return { ...p, blob: p.blob || new Blob([p.buf], { type: 'image/jpeg' }), buf: null }; },
+  async heads() { const out = []; await this.run('readonly', s => { const r = s.openCursor(null, 'prev'); r.onsuccess = () => { const c = r.result; if (!c) return; const { id, date, sim, thumb, tbuf } = c.value; out.push({ id, date, sim, thumb: thumb || new Blob([tbuf], { type: 'image/jpeg' }) }); c.continue(); }; return r; }); return out; },
+  del(id) { return this.run('readwrite', s => s.delete(id)); },
 };
 let urls = [];
 async function list() {
-  let a = []; try { a = (await store.all()).reverse(); } catch {} urls.forEach(URL.revokeObjectURL); urls = []; $('none').hidden = !!a.length;
-  $('list').replaceChildren(...a.map(p => { const b = document.createElement('button'), i = new Image(), u = URL.createObjectURL(p.thumb); urls.push(u); i.src = u; i.alt = ''; b.append(i, new Date(p.date).toLocaleString('vi-VN', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) + (p.sim ? ' (cảnh mẫu)' : '')); b.onclick = () => openView(p); return b; }));
+  let a = []; try { a = await store.heads(); } catch (e) { console.warn(e); } a = [...temp, ...a]; urls.forEach(URL.revokeObjectURL); urls = []; $('none').hidden = !!a.length;
+  $('list').replaceChildren(...a.map(p => { const b = document.createElement('button'), i = new Image(), u = URL.createObjectURL(p.thumb); urls.push(u); i.src = u; i.alt = ''; b.append(i, new Date(p.date).toLocaleString('vi-VN', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) + (p.sim ? ' (cảnh mẫu)' : '') + (temp.includes(p) ? ' (chưa cất được)' : ''));
+    b.onclick = async () => { let it = p; try { it = p.blob ? p : await store.get(p.id); await openView(it); } catch (e) { console.warn(e); vw = null; if (it.blob) await keep(it, ''); else toast('Không đọc được ảnh này từ bộ nhớ máy.'); } }; return b; }));
 }
 
 // ---------- Xem ảnh 360 ----------
@@ -185,7 +201,7 @@ let pv, vw = null;
 async function openView(it) {
   pv ||= new PanoView($('pano')); const max = Math.min(pv.max, 8192), img = await createImageBitmap(it.blob, it.w > max ? { resizeWidth: max, resizeHeight: max / 2 } : {});
   pv.source(img); img.close(); vw = { it, yaw: 0, pitch: 0, fov: 85, st: 0, planet: false, gyro: false, vy: .12, idle: true, last: performance.now() };
-  for (const b of ['vg', 'vp']) $(b).setAttribute('aria-pressed', false); ask(false); $('vinfo').textContent = `${it.w} × ${it.h}`; $('vd').hidden = inClaude && !downloads && !window.NativeHost; use('downloads').then(d => { if (d) $('vd').hidden = false; }); show('view'); requestAnimationFrame(look);
+  for (const b of ['vg', 'vp']) $(b).setAttribute('aria-pressed', false); ask(false); $('vinfo').textContent = `${it.w} × ${it.h}`; show('view'); requestAnimationFrame(look);
 }
 const still = matchMedia('(prefers-reduced-motion:reduce)');
 function look(now) {
@@ -207,16 +223,37 @@ let askT; const ask = on => { clearTimeout(askT); $('vr').classList.toggle('ask'
 $('vx').onclick = closeView;
 $('vp').onclick = () => { vw.planet = !vw.planet; $('vp').setAttribute('aria-pressed', vw.planet); };
 $('vg').onclick = async () => { const v = vw; if (v.gyro) { v.gyro = false; sensor.stop(); } else try { await sensor.start(); if (vw !== v) return sensor.stop(); v.gyro = true; v.idle = false; v.g0 = v.Rs = undefined; } catch { toast('Không đọc được cảm biến xoay ở đây.'); } $('vg').setAttribute('aria-pressed', v.gyro); };
-$('vr').onclick = async () => { if (!$('vr').classList.contains('ask')) return ask(true); ask(false); try { if (vw.it.id != null) await store.del(vw.it.id); } catch {} closeView(); list(); };
+$('vr').onclick = async () => { if (!$('vr').classList.contains('ask')) return ask(true); ask(false); try { const { id } = vw.it, i = temp.findIndex(t => t.id === id); if (i >= 0) temp.splice(i, 1); else if (id != null) await store.del(id); } catch {} closeView(); list(); };
+const fileName = date => { const d = new Date(date), z = n => String(n).padStart(2, '0'); return `toan-canh-360-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.jpg`; };
+async function saveNative(blob, name) {
+  const H = window.NativeHost, b = new Uint8Array(await blob.arrayBuffer()), N = 3 * 262144; await H.begin(name);
+  for (let i = 0; i < b.length; i += N) { let s = ''; for (let j = i; j < Math.min(i + N, b.length); j += 8192) s += String.fromCharCode(...b.subarray(j, Math.min(j + 8192, i + N))); await H.chunk(btoa(s)); }
+  if (!await H.end()) { let m = ''; try { m = await H.error(); } catch {} throw new Error(m || 'native'); }
+  toast(H.ios ? 'Đã lưu vào ứng dụng Ảnh.' : 'Đã lưu vào Thư viện ảnh, thư mục Pictures/ToanCanh360.');
+}
 $('vd').onclick = async () => {
-  const { blob, date } = vw.it, d = new Date(date), z = n => String(n).padStart(2, '0'), name = `toan-canh-360-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.jpg`; $('vd').disabled = true;
+  const { it } = vw, name = fileName(it.date); $('vd').disabled = true;
   try {
-    if (window.NativeHost) { const b = new Uint8Array(await blob.arrayBuffer()), N = 3 * 262144; await NativeHost.begin(name); for (let i = 0; i < b.length; i += N) { let s = ''; for (let j = i; j < Math.min(i + N, b.length); j += 8192) s += String.fromCharCode(...b.subarray(j, Math.min(j + 8192, i + N))); await NativeHost.chunk(btoa(s)); } toast(await NativeHost.end() ? (NativeHost.ios ? 'Đã lưu vào ứng dụng Ảnh.' : 'Đã lưu vào Thư viện ảnh, thư mục Pictures/ToanCanh360.') : NativeHost.ios ? 'Không lưu được. Hãy cho phép thêm ảnh trong Cài đặt của iPhone rồi thử lại.' : 'Không lưu được. Kiểm tra bộ nhớ máy.'); }
-    else if (downloads) { await downloads.save({ filename: name, data: blob }); toast('Đã lưu ảnh.'); }
-    else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
-  } catch (e) { if (e?.code !== 'declined') toast('Ở đây không lưu được ảnh. Hãy mở trang bằng Chrome hoặc Safari.'); }
+    if (window.NativeHost) await saveNative(it.blob, name);
+    else {
+      const d = downloads || (inClaude ? await Promise.race([dlReady, sleep(4000)]) : null);
+      if (d) { await d.save({ filename: name, data: it.blob }); toast('Đã lưu ảnh.'); }
+      else if (inClaude || framed) throw new Error('trang không được cấp quyền tải xuống');
+      else { const a = document.createElement('a'); a.href = URL.createObjectURL(it.blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); toast('Đang tải ảnh về máy.'); }
+    }
+  } catch (e) {
+    console.warn(e); if (e?.code === 'declined') toast('Bạn chưa đồng ý lưu. Bấm Lưu ảnh để thử lại.'); else if (e?.code === 'rate_limited') toast('Đang có một hộp thoại lưu khác. Đợi vài giây rồi thử lại.');
+    else if (window.NativeHost && !NativeHost.ios) toast(`Không lưu được: ${String(e?.message || e).slice(0, 90)}. Kiểm tra dung lượng trống rồi thử lại.`, 9000); // WebView không có menu nhấn giữ ảnh
+    else await keep(it, String(e?.code || e?.message || e).slice(0, 80));
+  }
   $('vd').disabled = false;
 };
+// Đường cuối: hiện ảnh gốc để nhấn giữ và lưu bằng menu của máy
+async function keep(it, why) {
+  const u = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(it.blob); });
+  $('kimg').src = u; $('kwhy').textContent = why && `Lý do không lưu thẳng được: ${why}`; $('kwhy').hidden = !why; $('keep').hidden = false; $('toast').hidden = true;
+}
+$('kx').onclick = () => { $('keep').hidden = true; $('kimg').removeAttribute('src'); if (!vw) { show('home'); list(); } };
 
 // ---------- Nút bấm ----------
 const APP_MSG = 'Ở đây trang không được dùng camera và cảm biến. Hãy mở liên kết này bằng Chrome (Android) hoặc Safari (iPhone), không mở trong ứng dụng Claude.';
@@ -237,7 +274,7 @@ $('demo').onclick = async () => { note(''); try { await begin(new Sim(env())); t
 { let p = null; const o = $('ov'); o.onpointerdown = e => { o.setPointerCapture(e.pointerId); p = [e.clientX, e.clientY]; }; o.onpointermove = e => { const s = ses?.src; if (!p || !(s instanceof Sim)) return; s.auto = false; const k = .0032; s.yaw -= (e.clientX - p[0]) * k; s.pitch = M.clamp(s.pitch + (e.clientY - p[1]) * k, -1.5707, 1.5707); p = [e.clientX, e.clientY]; }; o.onpointerup = o.onpointercancel = () => p = null; }
 $('quit').onclick = () => { if (ses?.shots.length > 1 && !$('quit').dataset.y) { $('quit').dataset.y = 1; toast('Bấm lần nữa để bỏ lượt chụp này.', 3000); setTimeout(() => delete $('quit').dataset.y, 3000); return; } delete $('quit').dataset.y; endSession(); show('home'); };
 $('undo').onclick = () => { const s = ses, q = s?.shots.pop(); if (!q) return; finder.gl.deleteTexture(q.tex); s.left.add(q.target); if (s.src instanceof Sim) s.src.auto = false; if (!s.shots.length) { s.anchor = null; s.left = new Set(s.T); } count(); };
-$('done').onclick = finish;
+$('done').onclick = finish; $('again').onclick = () => failed && stitch(failed);
 $('ae').onclick = async () => { const on = $('ae').getAttribute('aria-pressed') !== 'true'; try { await ses.src.lock(on); $('ae').setAttribute('aria-pressed', on); toast(on ? 'Đã khoá độ sáng.' : 'Độ sáng tự động.', 1800); } catch { toast('Camera này không khoá sáng được.'); } };
 const fovText = () => $('fovo').textContent = Math.round($('fov').value) + '°', loadFov = () => { $('fov').value = mem.get('fov:' + $('lens').value, /ultra|siêu rộng/i.test($('lens').selectedOptions[0]?.text) ? 105 : 65); fovText(); };
 $('fov').oninput = () => { fovText(); mem.set('fov:' + $('lens').value, $('fov').value); }; $('lens').onchange = loadFov; $('size').onchange = () => mem.set('size', $('size').value); $('size').value = mem.get('size', '4096'); loadFov();

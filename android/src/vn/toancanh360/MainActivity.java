@@ -64,7 +64,7 @@ public class MainActivity extends Activity {
   }
 
   @Override public void onBackPressed() {
-    web.evaluateJavascript("(()=>{const h=i=>document.getElementById(i).hidden;if(!h('view')){document.getElementById('vx').click();return 1}if(!h('cap')){document.getElementById('quit').click();return 1}return h('work')?0:1})()",
+    web.evaluateJavascript("(()=>{const h=i=>document.getElementById(i).hidden;if(!h('keep')){document.getElementById('kx').click();return 1}if(!h('view')){document.getElementById('vx').click();return 1}if(!h('cap')){document.getElementById('quit').click();return 1}return h('work')?0:1})()",
         r -> { if (!"1".equals(r)) finish(); });
   }
   @Override protected void onPause() { super.onPause(); web.onPause(); }
@@ -73,9 +73,10 @@ public class MainActivity extends Activity {
 
   /** Lưu JPEG vào Thư viện ảnh, nhận dữ liệu theo từng mảnh base64. */
   private class Host {
-    private Uri uri; private OutputStream out; private boolean ok;
+    private Uri uri; private OutputStream out; private boolean ok; private String why = "";
+    @JavascriptInterface public synchronized String error() { return why; }
     @JavascriptInterface public synchronized void begin(String name) {
-      ok = false;
+      ok = false; why = ""; uri = null;
       try {
         ContentValues v = new ContentValues();
         v.put(MediaStore.Images.Media.DISPLAY_NAME, name.replaceAll("[^A-Za-z0-9._-]", "_"));
@@ -84,13 +85,13 @@ public class MainActivity extends Activity {
         v.put(MediaStore.Images.Media.IS_PENDING, 1);
         uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
         out = getContentResolver().openOutputStream(uri); ok = out != null;
-      } catch (Exception e) { ok = false; }
+      } catch (Exception e) { ok = false; why = "" + e; }
     }
     @JavascriptInterface public synchronized void chunk(String b64) {
-      if (ok) try { out.write(Base64.decode(b64, Base64.DEFAULT)); } catch (Exception e) { ok = false; }
+      if (ok) try { out.write(Base64.decode(b64, Base64.DEFAULT)); } catch (Exception e) { ok = false; why = "" + e; }
     }
     @JavascriptInterface public synchronized boolean end() {
-      try { if (out != null) out.close(); } catch (IOException e) { ok = false; }
+      try { if (out != null) out.close(); } catch (IOException e) { ok = false; why = "" + e; }
       out = null; if (uri == null) return false;
       if (ok) { ContentValues v = new ContentValues(); v.put(MediaStore.Images.Media.IS_PENDING, 0); getContentResolver().update(uri, v, null, null); }
       else getContentResolver().delete(uri, null, null);

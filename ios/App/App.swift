@@ -36,6 +36,7 @@ final class MainViewController: UIViewController, WKUIDelegate, WKNavigationDele
     private var web: WKWebView!
     private var photo = Data()
     private var name = "toan-canh-360.jpg"
+    private var why = ""
     private let haptic = UIImpactFeedbackGenerator(style: .medium)
 
     override func loadView() {
@@ -45,7 +46,7 @@ final class MainViewController: UIViewController, WKUIDelegate, WKNavigationDele
         config.mediaTypesRequiringUserActionForPlayback = []
         let bridge = """
         window.NativeHost = (() => { const p = (op, v = '') => webkit.messageHandlers.host.postMessage({ op, v });
-          return { ios: true, begin: n => p('begin', n), chunk: s => p('chunk', s), end: () => p('end'), tap: () => p('tap') }; })();
+          return { ios: true, begin: n => p('begin', n), chunk: s => p('chunk', s), end: () => p('end'), error: () => p('error'), tap: () => p('tap') }; })();
         """
         config.userContentController.addUserScript(WKUserScript(source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "host")
@@ -87,15 +88,29 @@ final class MainViewController: UIViewController, WKUIDelegate, WKNavigationDele
         case "end":
             let data = photo, file = name
             photo = Data()
-            PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-                guard status == .authorized || status == .limited, !data.isEmpty else { return DispatchQueue.main.async { replyHandler(false, nil) } }
-                PHPhotoLibrary.shared().performChanges({
-                    let options = PHAssetResourceCreationOptions()
-                    options.originalFilename = file
-                    PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: options)
-                }, completionHandler: { ok, _ in DispatchQueue.main.async { replyHandler(ok, nil) } })
+            guard !data.isEmpty else { why = "không có dữ liệu ảnh"; return replyHandler(false, nil) }
+            saveToPhotos(data, name: file) { [weak self] error in
+                self?.why = error ?? ""
+                replyHandler(error == nil, nil)
             }
+        case "error": replyHandler(why, nil)
         default: replyHandler(false, nil)
         }
+    }
+}
+
+/// Hàm tự do, không thuộc MainActor: Photos gọi lại trên luồng nền. `done` luôn chạy trên luồng chính.
+private func saveToPhotos(_ data: Data, name: String, done: @escaping (String?) -> Void) {
+    PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+        guard status == .authorized || status == .limited else {
+            return DispatchQueue.main.async { done("chưa cho phép thêm ảnh, mở Cài đặt > Toàn cảnh 360 > Ảnh") }
+        }
+        PHPhotoLibrary.shared().performChanges({
+            let options = PHAssetResourceCreationOptions()
+            options.originalFilename = name
+            PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: options)
+        }, completionHandler: { ok, error in
+            DispatchQueue.main.async { done(ok ? nil : error?.localizedDescription ?? "Photos") }
+        })
     }
 }
